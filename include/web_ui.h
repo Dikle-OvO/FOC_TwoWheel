@@ -1,66 +1,83 @@
 #pragma once
 #include <Arduino.h>
 
-// 内置 WiFi 平衡车网页控制界面（存储在 Flash 中，节省 RAM）
+// 内置 WebSocket 低延迟遥控 + 在线调参面板（存储在 Flash 中）
 static const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>平衡车 WiFi 控制界面</title>
+  <title>平衡车 WiFi Pro 控制台</title>
   <style>
     * { box-sizing: border-box; -webkit-user-select: none; user-select: none; }
     body {
       margin: 0;
-      padding: 16px;
+      padding: 14px;
       min-height: 100vh;
       display: flex;
       justify-content: center;
       align-items: flex-start;
-      background-color: #f3f4f6;
+      background-color: #f1f5f9;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-      color: #1f2937;
+      color: #0f172a;
       overscroll-behavior: none;
     }
     .container {
       width: 100%;
-      max-width: 420px;
+      max-width: 440px;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
     }
-    .header { font-size: 28px; font-weight: 700; margin-top: 4px; }
-    .sub { font-size: 14px; color: #6b7280; margin-top: -8px; }
+    .header { font-size: 24px; font-weight: 700; margin-top: 2px; }
+    .sub { font-size: 13px; color: #64748b; margin-top: -8px; }
     .card {
       width: 100%;
       background: #ffffff;
       border-radius: 14px;
-      padding: 12px 16px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+      padding: 12px 14px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    }
+    .status-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 15px;
+      font-size: 14px;
     }
-    .status-group { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+    .status-group { display: flex; align-items: center; gap: 7px; font-weight: 600; }
     .dot {
-      width: 12px;
-      height: 12px;
+      width: 11px;
+      height: 11px;
       border-radius: 50%;
-      background-color: #9ca3af;
-      transition: background-color 0.2s;
+      background-color: #94a3b8;
     }
     .dot.ok { background-color: #22c55e; }
+    .dot.warn { background-color: #f59e0b; }
     .dot.err { background-color: #ef4444; }
-    .metrics { display: flex; gap: 14px; font-variant-numeric: tabular-nums; color: #374151; }
-    .joystick-container {
+    .metrics {
       margin-top: 8px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      text-align: center;
+      font-size: 12px;
+      color: #475569;
+      font-variant-numeric: tabular-nums;
+    }
+    .metric-box {
+      background: #f8fafc;
+      border-radius: 8px;
+      padding: 6px 4px;
+    }
+    .metric-box strong { display: block; font-size: 14px; color: #0f172a; margin-top: 2px; }
+    .joystick-container {
+      margin-top: 4px;
       position: relative;
-      width: 280px;
-      height: 280px;
-      background: radial-gradient(circle at center, #f8fafc 0%, #e2e8f0 100%);
+      width: 270px;
+      height: 270px;
+      background: radial-gradient(circle at center, #ffffff 0%, #e2e8f0 100%);
       border-radius: 50%;
       border: 2px solid #cbd5e1;
       touch-action: none;
@@ -75,51 +92,78 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .cross-v { top: 10%; bottom: 10%; left: 50%; width: 1px; }
     .joystick {
       position: absolute;
-      width: 92px;
-      height: 92px;
-      left: 94px;
-      top: 94px;
+      width: 88px;
+      height: 88px;
+      left: 91px;
+      top: 91px;
       background: linear-gradient(145deg, #22c55e, #16a34a);
       border-radius: 50%;
       box-shadow: 0 6px 14px rgba(22, 163, 74, 0.35);
       touch-action: none;
       cursor: grab;
     }
-    .joystick:active { cursor: grabbing; }
-    .coords {
-      font-size: 16px;
-      font-variant-numeric: tabular-nums;
-      color: #374151;
-    }
-    .stop-btn {
-      width: 200px;
-      height: 46px;
+    .coords { font-size: 15px; font-variant-numeric: tabular-nums; color: #334155; }
+    .btn-row { display: flex; gap: 10px; width: 100%; justify-content: center; }
+    .btn {
+      flex: 1;
+      height: 42px;
       border: none;
       border-radius: 10px;
-      background-color: #ef4444;
-      color: #fff;
-      font-size: 17px;
+      font-size: 15px;
       font-weight: 600;
       cursor: pointer;
-      box-shadow: 0 3px 8px rgba(239, 68, 68, 0.3);
+      color: #fff;
     }
-    .stop-btn:active { background-color: #dc2626; transform: scale(0.98); }
-    .hint { font-size: 12px; color: #6b7280; text-align: center; }
+    .btn-stop { background-color: #ef4444; }
+    .btn-toggle { background-color: #3b82f6; }
+    .btn-save { background-color: #10b981; }
+    .btn-zero { background-color: #f59e0b; }
+    details { width: 100%; }
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 14px;
+      color: #334155;
+      padding: 4px 0;
+    }
+    .param-grid {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .param-item { display: flex; flex-direction: column; gap: 3px; }
+    .param-item input {
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      font-size: 13px;
+      -webkit-user-select: text;
+      user-select: text;
+    }
+    .hint { font-size: 12px; color: #64748b; text-align: center; }
   </style>
 </head>
 <body>
   <div class="container">
-    <div class="header">平衡车 WiFi 控制</div>
-    <div class="sub">DengFOC V4 · WiFi STA</div>
+    <div class="header">平衡车 WiFi Pro</div>
+    <div class="sub">WebSocket 低延迟 · 400Hz 闭环控制</div>
 
     <div class="card">
-      <div class="status-group">
-        <div id="statusDot" class="dot"></div>
-        <span id="statusText">连接中...</span>
+      <div class="status-row">
+        <div class="status-group">
+          <div id="statusDot" class="dot"></div>
+          <span id="statusText">正在连接...</span>
+        </div>
+        <span id="modeBadge" style="font-size:12px;color:#64748b;">--</span>
       </div>
       <div class="metrics">
-        <span>电压 <strong id="voltVal">--</strong>V</span>
-        <span>倾角 <strong id="pitchVal">--</strong>°</span>
+        <div class="metric-box">电压<strong id="voltVal">--</strong></div>
+        <div class="metric-box">倾角<strong id="pitchVal">--</strong></div>
+        <div class="metric-box">轮速<strong id="velVal">--</strong></div>
+        <div class="metric-box">FOC频率<strong id="hzVal">--</strong></div>
       </div>
     </div>
 
@@ -134,8 +178,24 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
       油门 Y: <strong id="yValue">0</strong>
     </div>
 
-    <button class="stop-btn" id="stopBtn" type="button">归零 / 停止</button>
-    <div class="hint">支持触屏拖拽摇杆，电脑端也可使用 W/A/S/D 或方向键控制</div>
+    <div class="btn-row">
+      <button class="btn btn-stop" id="stopBtn" type="button">急停归零</button>
+      <button class="btn btn-toggle" id="enableBtn" type="button">电机: 开启</button>
+    </div>
+
+    <div class="card">
+      <details id="tunePanel">
+        <summary>在线 PID / 手感调参面板</summary>
+        <div class="param-grid" id="paramGrid"></div>
+        <div class="btn-row" style="margin-top:10px;">
+          <button class="btn btn-toggle" id="applyBtn" type="button">应用参数</button>
+          <button class="btn btn-zero" id="zeroBtn" type="button">当前设为零点</button>
+          <button class="btn btn-save" id="saveBtn" type="button">保存到Flash</button>
+        </div>
+      </details>
+    </div>
+
+    <div class="hint">支持触屏摇杆与电脑 W/A/S/D/方向键，空格键急停</div>
   </div>
 
   <script>
@@ -145,17 +205,103 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
     const yValue = document.getElementById("yValue");
     const statusDot = document.getElementById("statusDot");
     const statusText = document.getElementById("statusText");
+    const modeBadge = document.getElementById("modeBadge");
     const voltVal = document.getElementById("voltVal");
     const pitchVal = document.getElementById("pitchVal");
+    const velVal = document.getElementById("velVal");
+    const hzVal = document.getElementById("hzVal");
     const stopBtn = document.getElementById("stopBtn");
+    const enableBtn = document.getElementById("enableBtn");
 
-    const maxRadius = 94; // 摇杆最大拖动像素半径
-    let joystickX = 0;    // 归一化范围 [-100, 100]
-    let joystickY = 0;    // 归一化范围 [-100, 100]
+    const maxRadius = 91;
+    let joystickX = 0;
+    let joystickY = 0;
     let dragging = false;
     let sendTimer = null;
-    let inFlight = false;
+    let ws = null;
+    let wsReady = false;
+    let httpInFlight = false;
+    let motorEnabled = true;
     const pressedKeys = new Set();
+
+    const PARAM_DEFS = [
+      ["kp_stb", "直立 Kp (V/°)"],
+      ["kd_stb", "直立阻尼 Kd (V/°/s)"],
+      ["kp_vel", "速度 Kp (°/rad/s)"],
+      ["ki_vel", "速度 Ki (抗漂移)"],
+      ["kp_pos", "定点锁止 Kp"],
+      ["pitch_offset", "机械零点 (°)"],
+      ["kp_turn", "转向闭环 Kp"],
+      ["ff_turn", "转向前馈 FF"],
+      ["max_vel", "最大前进轮速"],
+      ["max_turn_vel", "最大转向差速"]
+    ];
+
+    const paramGrid = document.getElementById("paramGrid");
+    PARAM_DEFS.forEach(([key, label]) => {
+      const div = document.createElement("div");
+      div.className = "param-item";
+      div.innerHTML = `<label>${label}</label><input type="number" step="0.001" id="p_${key}" />`;
+      paramGrid.appendChild(div);
+    });
+
+    function updateTelemetryUI(d) {
+      if (d.vin !== undefined) voltVal.textContent = Number(d.vin).toFixed(1) + "V";
+      if (d.pitch !== undefined) pitchVal.textContent = Number(d.pitch).toFixed(1) + "°";
+      if (d.vel !== undefined) velVal.textContent = Number(d.vel).toFixed(1);
+      if (d.focHz !== undefined) hzVal.textContent = Math.round(d.focHz);
+      if (d.enabled !== undefined) {
+        motorEnabled = !!d.enabled;
+        enableBtn.textContent = motorEnabled ? "电机: 开启" : "电机: 已关";
+        enableBtn.style.backgroundColor = motorEnabled ? "#3b82f6" : "#64748b";
+      }
+      if (d.fallen) {
+        statusDot.className = "dot warn";
+        statusText.textContent = "倾倒保护中 (扶正恢复)";
+      } else {
+        statusDot.className = "dot ok";
+        statusText.textContent = "运行正常";
+      }
+    }
+
+    function connectWS() {
+      if (!location.hostname) return;
+      try {
+        ws = new WebSocket(`ws://${location.hostname}:81/`);
+        ws.onopen = () => {
+          wsReady = true;
+          modeBadge.textContent = "WS 极速通道";
+          statusDot.className = "dot ok";
+          statusText.textContent = "已连接";
+        };
+        ws.onmessage = (ev) => {
+          try {
+            const d = JSON.parse(ev.data);
+            updateTelemetryUI(d);
+          } catch (_) {}
+        };
+        ws.onclose = () => {
+          wsReady = false;
+          modeBadge.textContent = "HTTP 备用通道";
+          setTimeout(connectWS, 1500);
+        };
+        ws.onerror = () => { ws.close(); };
+      } catch (_) {
+        setTimeout(connectWS, 2000);
+      }
+    }
+
+    function sendCtrl(x, y, force = false) {
+      if (wsReady && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(`${x},${y}`);
+        return;
+      }
+      if (httpInFlight && !force) return;
+      httpInFlight = true;
+      fetch(`/ctrl?x=${x}&y=${y}`, { cache: "no-store" })
+        .catch(() => {})
+        .finally(() => { httpInFlight = false; });
+    }
 
     function setVisual(normX, normY) {
       const px = (normX / 100) * maxRadius;
@@ -165,29 +311,10 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
       yValue.textContent = normY;
     }
 
-    function sendCtrl(x, y, force = false) {
-      if (inFlight && !force) return;
-      inFlight = true;
-      fetch(`/ctrl?x=${x}&y=${y}`, { method: "GET", cache: "no-store" })
-        .then((res) => {
-          if (res.ok) {
-            statusDot.className = "dot ok";
-            statusText.textContent = "已连接";
-          }
-        })
-        .catch(() => {
-          statusDot.className = "dot err";
-          statusText.textContent = "通信断开";
-        })
-        .finally(() => {
-          inFlight = false;
-        });
-    }
-
     function startSending() {
       if (sendTimer) return;
       sendCtrl(joystickX, joystickY);
-      sendTimer = setInterval(() => sendCtrl(joystickX, joystickY), 80);
+      sendTimer = setInterval(() => sendCtrl(joystickX, joystickY), 40);
     }
 
     function stopAndReset() {
@@ -198,9 +325,8 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
       joystickX = 0;
       joystickY = 0;
       setVisual(0, 0);
-      // 连续发送 2 次归零确保送达
       sendCtrl(0, 0, true);
-      setTimeout(() => sendCtrl(0, 0, true), 120);
+      setTimeout(() => sendCtrl(0, 0, true), 60);
     }
 
     function updateFromClientPos(clientX, clientY) {
@@ -209,11 +335,8 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
       const dy = clientY - (rect.top + rect.height / 2);
       const dist = Math.min(Math.hypot(dx, dy), maxRadius);
       const angle = Math.atan2(dy, dx);
-      const clampedX = dist * Math.cos(angle);
-      const clampedY = dist * Math.sin(angle);
-
-      joystickX = Math.round((clampedX / maxRadius) * 100);
-      joystickY = -Math.round((clampedY / maxRadius) * 100);
+      joystickX = Math.round(((dist * Math.cos(angle)) / maxRadius) * 100);
+      joystickY = -Math.round(((dist * Math.sin(angle)) / maxRadius) * 100);
       setVisual(joystickX, joystickY);
     }
 
@@ -224,14 +347,12 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
       updateFromClientPos(pt.clientX, pt.clientY);
       startSending();
     }
-
     function onMove(e) {
       if (!dragging) return;
       e.preventDefault();
       const pt = e.touches ? e.touches[0] : e;
       updateFromClientPos(pt.clientX, pt.clientY);
     }
-
     function onEnd() {
       if (!dragging) return;
       dragging = false;
@@ -252,62 +373,86 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
       stopAndReset();
     });
 
-    // 电脑键盘支持（W/A/S/D 与方向键）
+    enableBtn.addEventListener("click", async () => {
+      const next = motorEnabled ? 0 : 1;
+      await fetch(`/set?motor_enable=${next}`, { cache: "no-store" });
+      loadParams();
+    });
+
     function updateFromKeys() {
       let x = 0, y = 0;
       if (pressedKeys.has("w") || pressedKeys.has("arrowup")) y += 80;
       if (pressedKeys.has("s") || pressedKeys.has("arrowdown")) y -= 80;
       if (pressedKeys.has("d") || pressedKeys.has("arrowright")) x += 80;
       if (pressedKeys.has("a") || pressedKeys.has("arrowleft")) x -= 80;
-
-      if (x === 0 && y === 0) {
-        stopAndReset();
-      } else {
+      if (x === 0 && y === 0) stopAndReset();
+      else {
         joystickX = x;
         joystickY = y;
-        setVisual(joystickX, joystickY);
+        setVisual(x, y);
         startSending();
       }
     }
 
     window.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT") return;
       const k = e.key.toLowerCase();
       if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
-        if (!pressedKeys.has(k)) {
-          pressedKeys.add(k);
-          updateFromKeys();
-        }
+        if (!pressedKeys.has(k)) { pressedKeys.add(k); updateFromKeys(); }
       } else if (k === " ") {
         pressedKeys.clear();
         stopAndReset();
       }
     });
-
     window.addEventListener("keyup", (e) => {
+      if (e.target.tagName === "INPUT") return;
       const k = e.key.toLowerCase();
-      if (pressedKeys.delete(k)) {
-        updateFromKeys();
-      }
+      if (pressedKeys.delete(k)) updateFromKeys();
     });
 
-    // 定期获取电池电压和车身倾角
-    async function pollStatus() {
+    async function loadParams() {
+      try {
+        const res = await fetch("/params", { cache: "no-store" });
+        const p = await res.json();
+        PARAM_DEFS.forEach(([key]) => {
+          const el = document.getElementById("p_" + key);
+          if (el && p[key] !== undefined) el.value = Number(p[key]).toFixed(4).replace(/\.?0+$/, "");
+        });
+      } catch (_) {}
+    }
+
+    document.getElementById("applyBtn").addEventListener("click", async () => {
+      const qs = PARAM_DEFS.map(([key]) => `${key}=${encodeURIComponent(document.getElementById("p_" + key).value)}`).join("&");
+      await fetch(`/set?${qs}`, { cache: "no-store" });
+      await loadParams();
+    });
+
+    document.getElementById("zeroBtn").addEventListener("click", async () => {
+      await fetch("/set?zero_here=1", { cache: "no-store" });
+      await loadParams();
+    });
+
+    document.getElementById("saveBtn").addEventListener("click", async () => {
+      const qs = PARAM_DEFS.map(([key]) => `${key}=${encodeURIComponent(document.getElementById("p_" + key).value)}`).join("&");
+      await fetch(`/set?${qs}&save=1`, { cache: "no-store" });
+      alert("参数已保存到 ESP32 Flash！");
+    });
+
+    // HTTP 状态兜底轮询（仅当 WS 未就绪时启用）
+    setInterval(async () => {
+      if (wsReady) return;
       try {
         const res = await fetch("/status", { cache: "no-store" });
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        const data = await res.json();
-        statusDot.className = "dot ok";
-        statusText.textContent = "已连接";
-        voltVal.textContent = Number(data.vin).toFixed(2);
-        pitchVal.textContent = Number(data.pitch).toFixed(1);
-      } catch (err) {
+        const d = await res.json();
+        updateTelemetryUI(d);
+      } catch (_) {
         statusDot.className = "dot err";
         statusText.textContent = "未连接";
       }
-    }
+    }, 800);
 
-    pollStatus();
-    setInterval(pollStatus, 600);
+    connectWS();
+    loadParams();
   </script>
 </body>
 </html>

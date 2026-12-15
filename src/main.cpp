@@ -18,7 +18,7 @@
 
 // 若车轮方向不对，可取反这里的宏定义
 #define M0 1
-#define M1 -1
+#define M1 1
 
 // 控制相关参数
 float steering = 0;               // 左右转

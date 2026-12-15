@@ -33,6 +33,7 @@
 struct ControlParams {
   float kp_stb;           // 直立环比例增益 (V / deg)
   float kd_stb;           // 直立环陀螺仪角速度阻尼 (V / (deg/s))
+  float ff_vel;           // 速度前馈增益 (V / (rad/s)), 预先抵消电机反电动势 Ke*omega
   float kp_vel;           // 速度外环比例增益 (deg / (rad/s))
   float ki_vel;           // 速度外环积分增益 (deg / rad)，自动消除重心偏移
   float kp_pos;           // 静止定点锁止增益 (deg / rad)
@@ -60,17 +61,18 @@ ControlParams makeDefaultParams() {
   ControlParams p;
   p.kp_stb           = 0.48f;
   p.kd_stb           = 0.018f;
+  p.ff_vel           = 0.09f;   // 实测反电动势 Ke ~= 0.09 V/(rad/s)
   p.kp_vel           = 0.95f;
   p.ki_vel           = 0.55f;
   p.kp_pos           = 0.25f;
-  p.pitch_offset     = 1.95f;
+  p.pitch_offset     = 2.7f;    // 实测本机无摩擦偏置约 2.6~2.8 度
   p.kp_turn          = 0.32f;
   p.ff_turn          = 0.26f;
   p.kd_yaw           = 0.00f;
   p.steer_dir        = 1.0f;
   p.max_vel          = 14.0f;
   p.max_turn_vel     = 10.0f;
-  p.max_target_pitch = 5.5f;
+  p.max_target_pitch = 8.0f;    // 放宽倾角限幅, 突破电压模式反电动势电磁制动瓶颈
   p.max_voltage      = 6.5f;
   p.max_steer_v      = 3.2f;
   p.imu_tau          = 0.55f;
@@ -181,6 +183,7 @@ void loadParamsFromNVS() {
     ControlParams p = makeDefaultParams();
     p.kp_stb           = prefs.getFloat("kp_stb", p.kp_stb);
     p.kd_stb           = prefs.getFloat("kd_stb", p.kd_stb);
+    p.ff_vel           = prefs.getFloat("ff_vel", p.ff_vel);
     p.kp_vel           = prefs.getFloat("kp_vel", p.kp_vel);
     p.ki_vel           = prefs.getFloat("ki_vel", p.ki_vel);
     p.kp_pos           = prefs.getFloat("kp_pos", p.kp_pos);
@@ -220,6 +223,7 @@ void saveParamsToNVS() {
   prefs.putUInt("magic", 0xB41A2002);
   prefs.putFloat("kp_stb", p.kp_stb);
   prefs.putFloat("kd_stb", p.kd_stb);
+  prefs.putFloat("ff_vel", p.ff_vel);
   prefs.putFloat("kp_vel", p.kp_vel);
   prefs.putFloat("ki_vel", p.ki_vel);
   prefs.putFloat("kp_pos", p.kp_pos);
@@ -421,9 +425,10 @@ void runBalanceControlStep(float dt) {
     targetPitch = constrain(lpf_pitch_cmd(propTerm + velIntegral + posTerm),
                             -p.max_target_pitch, p.max_target_pitch);
 
-    // 6. 直立内环 (状态反馈 PD：直接用陀螺仪角速度做阻尼，彻底消除有限差分毛刺)
+    // 6. 直立内环 (状态反馈 PD + 速度前馈)：陀螺仪角速度直接做阻尼消除有限差分毛刺；
+    //    ff_vel*cmdVel 前馈预先抬升电压抵消反电动势 Ke*omega，突破电压模式前进电磁制动瓶颈
     float pitchErr = mpuPitch + targetPitch;
-    uStb = constrain(p.kp_stb * pitchErr + p.kd_stb * pitchRate,
+    uStb = constrain(p.kp_stb * pitchErr + p.kd_stb * pitchRate + p.ff_vel * cmdVel,
                      -p.max_voltage, p.max_voltage);
 
     // 7. 转向差速闭环 (前馈 + 双轮差速反馈 + 可选陀螺仪航向阻尼)
@@ -514,14 +519,14 @@ String buildParamsJson() {
 
   char buf[768];
   snprintf(buf, sizeof(buf),
-           "{\"kp_stb\":%.4f,\"kd_stb\":%.4f,\"kp_vel\":%.4f,\"ki_vel\":%.4f,"
+           "{\"kp_stb\":%.4f,\"kd_stb\":%.4f,\"ff_vel\":%.4f,\"kp_vel\":%.4f,\"ki_vel\":%.4f,"
            "\"kp_pos\":%.4f,\"pitch_offset\":%.4f,\"kp_turn\":%.4f,\"ff_turn\":%.4f,"
            "\"kd_yaw\":%.4f,\"steer_dir\":%.1f,\"max_vel\":%.2f,\"max_turn_vel\":%.2f,"
            "\"max_target_pitch\":%.2f,\"max_voltage\":%.2f,\"max_steer_v\":%.2f,"
            "\"imu_tau\":%.3f,\"lpf_gyro_tf\":%.4f,\"lpf_vel_tf\":%.4f,"
            "\"lpf_pitch_tf\":%.4f,\"lpf_throt_tf\":%.4f,\"lpf_steer_tf\":%.4f,"
            "\"fall_angle\":%.1f,\"motor_enable\":%d}",
-           p.kp_stb, p.kd_stb, p.kp_vel, p.ki_vel,
+           p.kp_stb, p.kd_stb, p.ff_vel, p.kp_vel, p.ki_vel,
            p.kp_pos, p.pitch_offset, p.kp_turn, p.ff_turn,
            p.kd_yaw, p.steer_dir, p.max_vel, p.max_turn_vel,
            p.max_target_pitch, p.max_voltage, p.max_steer_v,
@@ -604,6 +609,7 @@ void handleSet() {
 
   upd("kp_stb",           p.kp_stb,           0.0f, 3.0f);
   upd("kd_stb",           p.kd_stb,           0.0f, 0.25f);
+  upd("ff_vel",           p.ff_vel,           0.0f, 0.5f);
   upd("kp_vel",           p.kp_vel,           0.0f, 5.0f);
   upd("ki_vel",           p.ki_vel,           0.0f, 5.0f);
   upd("kp_pos",           p.kp_pos,           0.0f, 3.0f);
@@ -800,14 +806,18 @@ void wifiServerTask(void *pvParameters) {
     }
 
     // 检查定长测试脉冲到期或普通遥控超时归零
+    // 注意: 必须在检查点重新取时间。now 是本轮循环开头的时间戳, 而 WS/HTTP/UDP 指令
+    // 在循环中途才更新 g_lastCmdMs (比 now 新), 用旧 now 做无符号减法会下溢成巨大值,
+    // 导致指令刚收到就被误判为超时而立即归零 (曾导致网页摇杆完全失效的根因)
+    unsigned long chkNow = millis();
     portENTER_CRITICAL(&g_mux);
     if (g_pulseEndMs > 0) {
-      if ((long)(now - g_pulseEndMs) >= 0) {
+      if ((long)(chkNow - g_pulseEndMs) >= 0) {
         g_steerNorm = 0.0f;
         g_throtNorm = 0.0f;
         g_pulseEndMs = 0;
       }
-    } else if ((g_steerNorm != 0.0f || g_throtNorm != 0.0f) && (now - g_lastCmdMs > CMD_TIMEOUT_MS)) {
+    } else if ((g_steerNorm != 0.0f || g_throtNorm != 0.0f) && (chkNow - g_lastCmdMs > CMD_TIMEOUT_MS)) {
       g_steerNorm = 0.0f;
       g_throtNorm = 0.0f;
     }

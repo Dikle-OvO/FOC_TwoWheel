@@ -144,6 +144,33 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
       user-select: text;
     }
     .hint { font-size: 12px; color: #64748b; text-align: center; }
+    #scope {
+      width: 100%;
+      height: 170px;
+      display: block;
+      margin-top: 8px;
+      border-radius: 8px;
+      background: #0b1120;
+    }
+    .scope-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .chip {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      cursor: pointer;
+      font-variant-numeric: tabular-nums;
+    }
+    .chip.off { opacity: 0.35; }
+    .chip .sw { width: 10px; height: 10px; border-radius: 2px; }
   </style>
 </head>
 <body>
@@ -165,6 +192,15 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <div class="metric-box">轮速<strong id="velVal">--</strong></div>
         <div class="metric-box">FOC频率<strong id="hzVal">--</strong></div>
       </div>
+    </div>
+
+    <div class="card">
+      <div class="status-row" style="font-size:13px;">
+        <span style="font-weight:600;color:#334155;">实时波形 · 最近 ~20s</span>
+        <span style="color:#94a3b8;font-size:11px;">点图例开关 · 电压=q轴输出</span>
+      </div>
+      <canvas id="scope"></canvas>
+      <div class="scope-legend" id="scopeLegend"></div>
     </div>
 
     <div class="joystick-container" id="joystickContainer">
@@ -227,6 +263,7 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
     const PARAM_DEFS = [
       ["kp_stb", "直立 Kp (V/°)"],
       ["kd_stb", "直立阻尼 Kd (V/°/s)"],
+      ["ff_vel", "速度前馈 (V·s/rad)"],
       ["kp_vel", "速度 Kp (°/rad/s)"],
       ["ki_vel", "速度 Ki (抗漂移)"],
       ["kp_pos", "定点锁止 Kp"],
@@ -245,7 +282,97 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
       paramGrid.appendChild(div);
     });
 
+    // ==================== 实时波形示波器 ====================
+    // 数据直接复用 120ms 一包的 WS 遥测 (HTTP 兜底轮询也会喂入), 固件零额外负担;
+    // 每通道独立量程归一化到 ±scale 后绘制, 图例点击开关通道
+    const WAVE_CH = [
+      { key: "pitch",       label: "倾角°",  color: "#f87171", scale: 15, on: true },
+      { key: "targetPitch", label: "目标°",  color: "#fbbf24", scale: 15, on: true },
+      { key: "vel",         label: "轮速",   color: "#60a5fa", scale: 20, on: true },
+      { key: "uStb",        label: "直立V",  color: "#34d399", scale: 10, on: true },
+      { key: "uSteer",      label: "转向V",  color: "#a78bfa", scale: 5,  on: true },
+      { key: "velI",        label: "积分°",  color: "#22d3ee", scale: 10, on: false }
+    ];
+    const WAVE_N = 180; // 180 点 * 120ms ≈ 21.6 秒
+    const waveBuf = {};
+    WAVE_CH.forEach(c => { waveBuf[c.key] = []; });
+
+    const scopeCanvas = document.getElementById("scope");
+    const scopeCtx = scopeCanvas.getContext("2d");
+    const scopeLegend = document.getElementById("scopeLegend");
+
+    function fitScopeDPR() {
+      const dpr = window.devicePixelRatio || 1;
+      const w = scopeCanvas.clientWidth, h = scopeCanvas.clientHeight;
+      if (scopeCanvas.width !== Math.round(w * dpr)) {
+        scopeCanvas.width = Math.round(w * dpr);
+        scopeCanvas.height = Math.round(h * dpr);
+      }
+      scopeCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return [w, h];
+    }
+
+    function drawWave() {
+      const [w, h] = fitScopeDPR();
+      if (w === 0) return;
+      scopeCtx.clearRect(0, 0, w, h);
+      // 水平网格 + 零线
+      scopeCtx.strokeStyle = "rgba(148,163,184,0.15)";
+      scopeCtx.lineWidth = 1;
+      for (let i = 1; i < 4; i++) {
+        const y = (h * i) / 4;
+        scopeCtx.beginPath(); scopeCtx.moveTo(0, y); scopeCtx.lineTo(w, y); scopeCtx.stroke();
+      }
+      scopeCtx.strokeStyle = "rgba(148,163,184,0.35)";
+      scopeCtx.beginPath(); scopeCtx.moveTo(0, h / 2); scopeCtx.lineTo(w, h / 2); scopeCtx.stroke();
+      // 各通道曲线
+      WAVE_CH.forEach(c => {
+        const arr = waveBuf[c.key];
+        if (!c.on || arr.length < 2) return;
+        scopeCtx.strokeStyle = c.color;
+        scopeCtx.lineWidth = 1.5;
+        scopeCtx.beginPath();
+        const n = arr.length;
+        for (let i = 0; i < n; i++) {
+          const x = (i / (WAVE_N - 1)) * w;
+          const nv = Math.max(-1, Math.min(1, arr[i] / c.scale));
+          const y = h / 2 - nv * (h / 2 - 6);
+          if (i === 0) scopeCtx.moveTo(x, y); else scopeCtx.lineTo(x, y);
+        }
+        scopeCtx.stroke();
+      });
+    }
+
+    WAVE_CH.forEach((c, idx) => {
+      const chip = document.createElement("div");
+      chip.className = "chip" + (c.on ? "" : " off");
+      chip.innerHTML = `<span class="sw" style="background:${c.color};"></span><span>${c.label}</span><span id="wv_${idx}" style="color:#0f172a;font-weight:600;">--</span>`;
+      chip.addEventListener("click", () => {
+        c.on = !c.on;
+        chip.classList.toggle("off", !c.on);
+        drawWave();
+      });
+      scopeLegend.appendChild(chip);
+    });
+    window.addEventListener("resize", drawWave);
+
+    function pushWave(d) {
+      let hasData = false;
+      WAVE_CH.forEach((c, idx) => {
+        const v = d[c.key];
+        if (v === undefined) return;
+        hasData = true;
+        const arr = waveBuf[c.key];
+        arr.push(Number(v));
+        if (arr.length > WAVE_N) arr.shift();
+        const el = document.getElementById("wv_" + idx);
+        if (el) el.textContent = Number(v).toFixed(2);
+      });
+      if (hasData) drawWave();
+    }
+
     function updateTelemetryUI(d) {
+      pushWave(d);
       if (d.vin !== undefined) voltVal.textContent = Number(d.vin).toFixed(1) + "V";
       if (d.pitch !== undefined) pitchVal.textContent = Number(d.pitch).toFixed(1) + "°";
       if (d.vel !== undefined) velVal.textContent = Number(d.vel).toFixed(1);

@@ -129,7 +129,8 @@ private:
 
   bool performHandshake(WiFiClient &c) {
     String wsKey = "";
-    unsigned long deadline = millis() + 250;
+    // 1000ms 窗口：等待握手请求完整到达（TCP 分段 + 任务调度抖动下 250ms 偶发不够）
+    unsigned long deadline = millis() + 1000;
     while (millis() < deadline) {
       if (!c.available()) {
         delay(1);

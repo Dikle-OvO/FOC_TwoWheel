@@ -263,7 +263,7 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
     const PARAM_DEFS = [
       ["kp_stb", "直立 Kp (V/°)"],
       ["kd_stb", "直立阻尼 Kd (V/°/s)"],
-      ["ff_vel", "速度前馈 (V·s/rad)"],
+      ["ff_vel", "反电势补偿 (V·s/rad)"],
       ["kp_vel", "速度 Kp (°/rad/s)"],
       ["ki_vel", "速度 Ki (抗漂移)"],
       ["kp_pos", "定点锁止 Kp"],

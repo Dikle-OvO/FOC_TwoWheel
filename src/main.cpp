@@ -59,10 +59,10 @@ struct ControlParams {
 
 ControlParams makeDefaultParams() {
   ControlParams p;
-  p.kp_stb           = 0.48f;
-  p.kd_stb           = 0.018f;
-  p.ff_vel           = 0.09f;   // 实测反电动势 Ke ~= 0.09 V/(rad/s)
-  p.kp_vel           = 0.95f;
+  p.kp_stb           = 0.52f;
+  p.kd_stb           = 0.020f;
+  p.ff_vel           = 0.075f;  // 实际轮速反电动势补偿 (严格小于实测 Ke≈0.095，起步不抵消前倾力矩)
+  p.kp_vel           = 1.05f;
   p.ki_vel           = 0.55f;
   p.kp_pos           = 0.25f;
   p.pitch_offset     = 2.7f;    // 实测本机无摩擦偏置约 2.6~2.8 度
@@ -70,16 +70,16 @@ ControlParams makeDefaultParams() {
   p.ff_turn          = 0.26f;
   p.kd_yaw           = 0.00f;
   p.steer_dir        = 1.0f;
-  p.max_vel          = 14.0f;
+  p.max_vel          = 22.0f;   // 提升极速 (~0.72 m/s)
   p.max_turn_vel     = 10.0f;
-  p.max_target_pitch = 8.0f;    // 放宽倾角限幅, 突破电压模式反电动势电磁制动瓶颈
-  p.max_voltage      = 6.5f;
+  p.max_target_pitch = 10.0f;   // 放宽倾角限幅，起步最大加速度 g*tan(10°) ≈ 1.73 m/s²
+  p.max_voltage      = 7.5f;    // 预留反电动势补偿与急加速电压余量
   p.max_steer_v      = 3.2f;
   p.imu_tau          = 0.55f;
   p.lpf_gyro_tf      = 0.006f;
   p.lpf_vel_tf       = 0.035f;
-  p.lpf_pitch_tf     = 0.050f;
-  p.lpf_throt_tf     = 0.12f;
+  p.lpf_pitch_tf     = 0.025f;  // 缩短目标倾角滤波延迟 (0.05s -> 0.025s)
+  p.lpf_throt_tf     = 0.060f;  // 缩短油门平滑延迟 (0.12s -> 0.06s)，起步更干脆
   p.lpf_steer_tf     = 0.025f;
   p.fall_angle       = 38.0f;
   p.motor_enable     = 1;
@@ -145,8 +145,8 @@ LowPassFilter lpf_gyro_y{0.006f};
 LowPassFilter lpf_gyro_z{0.010f};
 LowPassFilter lpf_wheel_vel{0.035f};
 LowPassFilter lpf_turn_vel{0.025f};
-LowPassFilter lpf_pitch_cmd{0.050f};
-LowPassFilter lpf_throttle{0.12f};
+LowPassFilter lpf_pitch_cmd{0.025f};
+LowPassFilter lpf_throttle{0.060f};
 LowPassFilter lpf_steering{0.025f};
 
 // 控制内部状态（Core 1 独占）
@@ -179,7 +179,7 @@ void setNormalizedCmd(float normX, float normY, unsigned long holdMs = 0);
 // ==================== NVS 参数持久化 ====================
 void loadParamsFromNVS() {
   prefs.begin("bal_v4", true);
-  if (prefs.getUInt("magic", 0) == 0xB41A2002) {
+  if (prefs.getUInt("magic", 0) == 0xB41A2003) {
     ControlParams p = makeDefaultParams();
     p.kp_stb           = prefs.getFloat("kp_stb", p.kp_stb);
     p.kd_stb           = prefs.getFloat("kd_stb", p.kd_stb);
@@ -220,7 +220,7 @@ void saveParamsToNVS() {
   portEXIT_CRITICAL(&g_mux);
 
   prefs.begin("bal_v4", false);
-  prefs.putUInt("magic", 0xB41A2002);
+  prefs.putUInt("magic", 0xB41A2003);
   prefs.putFloat("kp_stb", p.kp_stb);
   prefs.putFloat("kd_stb", p.kd_stb);
   prefs.putFloat("ff_vel", p.ff_vel);
@@ -422,13 +422,16 @@ void runBalanceControlStep(float dt) {
       velIntegral = constrain(velIntegral, -p.max_target_pitch, p.max_target_pitch);
     }
 
-    targetPitch = constrain(lpf_pitch_cmd(propTerm + velIntegral + posTerm),
-                            -p.max_target_pitch, p.max_target_pitch);
+    // 先限幅再做低通滤波，避免大油门时滤波器内部状态过度饱和（导致松杆刹停滞后）
+    float rawTargetPitch = constrain(propTerm + velIntegral + posTerm,
+                                     -p.max_target_pitch, p.max_target_pitch);
+    targetPitch = lpf_pitch_cmd(rawTargetPitch);
 
-    // 6. 直立内环 (状态反馈 PD + 速度前馈)：陀螺仪角速度直接做阻尼消除有限差分毛刺；
-    //    ff_vel*cmdVel 前馈预先抬升电压抵消反电动势 Ke*omega，突破电压模式前进电磁制动瓶颈
+    // 6. 直立内环 (状态反馈 PD + 实际轮速反电动势补偿)：
+    //    用 wheelVel 而非 cmdVel 做反电势补偿，起步瞬间 wheelVel≈0 不会对抗车身前倾，
+    //    轮子转起来后再同步抵消反电动势 Ke*omega（ff_vel < Ke 保证严格无源稳定）
     float pitchErr = mpuPitch + targetPitch;
-    uStb = constrain(p.kp_stb * pitchErr + p.kd_stb * pitchRate + p.ff_vel * cmdVel,
+    uStb = constrain(p.kp_stb * pitchErr + p.kd_stb * pitchRate + p.ff_vel * wheelVel,
                      -p.max_voltage, p.max_voltage);
 
     // 7. 转向差速闭环 (前馈 + 双轮差速反馈 + 可选陀螺仪航向阻尼)
@@ -609,7 +612,7 @@ void handleSet() {
 
   upd("kp_stb",           p.kp_stb,           0.0f, 3.0f);
   upd("kd_stb",           p.kd_stb,           0.0f, 0.25f);
-  upd("ff_vel",           p.ff_vel,           0.0f, 0.5f);
+  upd("ff_vel",           p.ff_vel,           0.0f, 0.12f);
   upd("kp_vel",           p.kp_vel,           0.0f, 5.0f);
   upd("ki_vel",           p.ki_vel,           0.0f, 5.0f);
   upd("kp_pos",           p.kp_pos,           0.0f, 3.0f);
@@ -817,7 +820,7 @@ void wifiServerTask(void *pvParameters) {
         g_throtNorm = 0.0f;
         g_pulseEndMs = 0;
       }
-    } else if ((g_steerNorm != 0.0f || g_throtNorm != 0.0f) && (chkNow - g_lastCmdMs > CMD_TIMEOUT_MS)) {
+    } else if ((g_steerNorm != 0.0f || g_throtNorm != 0.0f) && ((long)(chkNow - g_lastCmdMs) > CMD_TIMEOUT_MS)) {
       g_steerNorm = 0.0f;
       g_throtNorm = 0.0f;
     }

@@ -18,7 +18,7 @@
 
 // ==================== 电源与硬件引脚配置 ====================
 #define PIN_VIN_ADC             13        // 电源分压 ADC 引脚（属 ESP32 ADC2，仅在开启 WiFi 前读取）
-#define VIN_SCALE               8.5f
+#define VIN_SCALE               8.5f      // 分压比 1:8.5（7.5 kΩ / 1 kΩ）
 #define UNDERVOLTAGE_THRES      11.1f
 
 // 电机 0（左/右）与电机 1（右/左）PWM 及使能引脚
@@ -30,12 +30,21 @@
 #define M0_PWM_A                32
 #define M0_PWM_B                33
 #define M0_PWM_C                25
-#define M0_EN_PIN               22
 
 #define M1_PWM_A                26
 #define M1_PWM_B                27
 #define M1_PWM_C                14
-#define M1_EN_PIN               12
+
+// 驱动总使能：板上无独立电机使能脚，FD6287 栅驱供电统一由 BL9342 10V 降压 DCDC 提供
+// M_EN (IO12) 即该 DCDC 电源使能脚，拉高后双驱动芯片才上电；IO22/IO21 为编码器 CS0/CS1 预留脚
+#define M_EN_PIN                12
+
+// ==================== INA240A2 相电流采样引脚 ====================
+// 双电机各两路低侧电流采样，全部属 ADC1（仅输入脚），开启 WiFi 后仍可正常读取
+#define M0_CS1                  39        // SENSOR_VN (IO39)
+#define M0_CS2                  36        // SENSOR_VP (IO36)
+#define M1_CS1                  35
+#define M1_CS2                  34
 
 // I2C 总线引脚与地址
 #define I2C0_SDA                19

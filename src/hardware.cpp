@@ -11,10 +11,10 @@ MagneticSensorI2C s_sensor0 = MagneticSensorI2C(AS5600_I2C);
 MagneticSensorI2C s_sensor1 = MagneticSensorI2C(AS5600_I2C);
 
 BLDCMotor      s_motor0  = BLDCMotor(MOTOR_POLE_PAIRS);
-BLDCDriver3PWM s_driver0 = BLDCDriver3PWM(M0_PWM_A, M0_PWM_B, M0_PWM_C, M0_EN_PIN);
+BLDCDriver3PWM s_driver0 = BLDCDriver3PWM(M0_PWM_A, M0_PWM_B, M0_PWM_C);
 
 BLDCMotor      s_motor1  = BLDCMotor(MOTOR_POLE_PAIRS);
-BLDCDriver3PWM s_driver1 = BLDCDriver3PWM(M1_PWM_A, M1_PWM_B, M1_PWM_C, M1_EN_PIN);
+BLDCDriver3PWM s_driver1 = BLDCDriver3PWM(M1_PWM_A, M1_PWM_B, M1_PWM_C);
 
 } // namespace
 
@@ -50,8 +50,9 @@ void hwInitPinsAndEncoders() {
   s_sensor0.min_elapsed_time = 0.005f;
   s_sensor1.min_elapsed_time = 0.005f;
 
-  pinMode(M1_EN_PIN, OUTPUT);
-  digitalWrite(M1_EN_PIN, 1);
+  // 拉高统一驱动使能 M_EN，开启 BL9342 10V 降压为双 FD6287 供电
+  pinMode(M_EN_PIN, OUTPUT);
+  digitalWrite(M_EN_PIN, 1);
 }
 
 void hwInitImu() {
